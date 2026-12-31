@@ -26,8 +26,8 @@ export default function App() {
   async function start() {
     setBusy(true);
     try {
-      // No licence key: the SDK activates by attesting the app instance (App Attest on
-      // iOS, Keystore attestation on Android) on first launch.
+      // The SDK activates by attesting the app instance (App Attest on iOS, Keystore
+      // attestation on Android) on first launch.
       const started = await Octet.start();
       setSdk(started);
       const status = await started.licenseStatus();

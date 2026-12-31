@@ -13,7 +13,7 @@ run it either.
 npm install
 ```
 
-There is no licence key to paste. The SDK activates by attesting the app instance
+The SDK activates by attesting the app instance
 on first launch (App Attest on iOS, Keystore attestation on Android), so run it on
 a real device with your app registered with Octet. Sign up at
 [octetproof.com](https://octetproof.com).

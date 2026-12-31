@@ -22,12 +22,10 @@
 
 ## What it is
 
-Most apps already use location, but they take the location a device reports as true.
-A GPS reading or an IP address is easy to fake. Octet proves where a device is, so your
-app can treat location as a fact. You can use it as a security factor, for example to
-accept a payment approval only from a phone at the office. You can also use it for
-compliance, for example to serve no one in a sanctioned country or to offer a game only
-where it is licensed.
+Many apps have to know where a user is before they allow something: a payment from a
+sanctioned country, a game in a jurisdiction where it isn't licensed, content outside
+its rights region. A GPS reading or an IP address is easy to fake, and a yes/no that
+your app reports is only as trustworthy as the device it runs on.
 
 `@octetproof/react-native` binds the Octet iOS and Android SDKs. It answers a location
 question, such as *"Is the device in the US?"*, with **YES**, **NO** or
@@ -65,6 +63,19 @@ npm install @octetproof/react-native
 **Bare React Native.** Set the iOS deployment target to 16.0 in `ios/Podfile` and run
 `pod install`. Set `minSdkVersion` to 30 and add Octet's Maven repository to your app's
 Android build. Both platforms also need the location and motion permission strings.
+
+**Android permissions.** Your app declares these, in its manifest or under
+`android.permissions` in `app.json` on Expo, and only the ones it uses. The SDK declares
+none of them:
+
+| Permission | Declare it when | Without it |
+|---|---|---|
+| `FOREGROUND_SERVICE_LOCATION` | Location should keep running while your app is off screen, or `background` is `'detailed'`. | Location runs only while your app is on screen, and `'detailed'` works like `'quiet'`. |
+| `ACTIVITY_RECOGNITION` | You want step and motion data, and with `background` on. | Step and motion data are off, and the background registers no activity wakes. |
+| `POST_NOTIFICATIONS` | You declare `FOREGROUND_SERVICE_LOCATION`, on Android 13 and later. | The location notification is hidden. |
+| `RECEIVE_BOOT_COMPLETED` | `background` is on. Most apps already have it, because a library the SDK uses adds it; declare it yourself only if your build removes it. | After the phone restarts, the background waits until the person next opens your app. |
+| `ACCESS_BACKGROUND_LOCATION` | `background` is on. | Nothing wakes your app; the SDK works only while your app is open. |
+
 Each step, and the error you see when one is missing, is in
 [`INTEGRATION.md`](https://github.com/octetproof/octet-sdk-react-native/blob/main/INTEGRATION.md#ios).
 
@@ -151,7 +162,8 @@ so `npm audit signatures` checks its registry signature and provenance. During
 `pod install` the native iOS framework is downloaded and checked against a pinned
 checksum, and a mismatch fails the install. Each release on GitHub also attaches the
 package tarball, `SHASUMS256.txt`, its keyless [Sigstore](https://www.sigstore.dev/)
-signature (`SHASUMS256.txt.sig` and `SHASUMS256.txt.pem`) and a CycloneDX SBOM. The
+signature (`SHASUMS256.txt.sigstore.json`), signed SLSA build provenance and a
+CycloneDX SBOM. The
 commands are in
 [`INTEGRATION.md`](https://github.com/octetproof/octet-sdk-react-native/blob/main/INTEGRATION.md#verifying-your-octetsdk-download).
 

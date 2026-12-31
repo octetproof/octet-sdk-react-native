@@ -67,8 +67,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --pattern '*.tgz' \
             --pattern 'SHASUMS256.txt' \
-            --pattern 'SHASUMS256.txt.sig' \
-            --pattern 'SHASUMS256.txt.pem'
+            --pattern 'SHASUMS256.txt.sigstore.json'
           ls -la
 
       - name: Verify the checksum manifest
@@ -77,9 +76,10 @@ jobs:
 
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
-          # Must match the version stage 1 signed with: v3+/v4 default to the
-          # new bundle format and cannot read a detached .sig/.pem pair.
-          cosign-release: 'v2.2.4'
+          # Must match the version stage 1 signed with. Stage 1 writes a Sigstore
+          # bundle, not a detached .sig/.pem pair, so a release that shipped a
+          # .sig/.pem pair cannot be re-published by this version of the job.
+          cosign-release: 'v3.1.4'
 
       - name: Verify the signature came from our release workflow
         working-directory: dl
@@ -89,9 +89,8 @@ jobs:
         # "our release pipeline signed this".
         run: |
           cosign verify-blob \
-            --certificate SHASUMS256.txt.pem \
-            --signature   SHASUMS256.txt.sig \
-            --certificate-identity-regexp 'https://github\.com/octetproof/octet-sdk/\.github/workflows/release-react-native\.yml@' \
+            --bundle SHASUMS256.txt.sigstore.json \
+            --certificate-identity-regexp '^https://github\.com/octetproof/octet-sdk/\.github/workflows/release-react-native\.yml@' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             SHASUMS256.txt
 

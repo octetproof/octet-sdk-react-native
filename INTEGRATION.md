@@ -61,7 +61,7 @@ moving, which improves the confidence of location proofs.</string>
 **`NSMotionUsageDescription` is not optional.** The SDK touches motion data
 during `Octet.start`, and iOS terminates an app that does so without the key.
 
-If you need proofs while the app is backgrounded, add:
+If you turn on `background` (see [Working while your app is closed](#working-while-your-app-is-closed)), add:
 
 ```xml
 <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
@@ -122,20 +122,45 @@ If your app uses `dependencyResolutionManagement` in `android/settings.gradle`,
 add it there instead. Gradle warns if you declare both — project repositories
 win and the settings ones are ignored.
 
-### 3. Runtime permissions
+### 3. Permissions
 
-The SDK's manifest declares what it needs, but Android 6+ requires you to
-request the dangerous ones at runtime:
+The SDK's manifest declares what it always needs. These go in your app's
+`android/app/src/main/AndroidManifest.xml`, and only if you use them (SDK 4.0.0 and
+later):
+
+| Permission | Declare it when | Without it |
+|---|---|---|
+| `FOREGROUND_SERVICE_LOCATION` | `background` is `'quiet'` and location should keep running while your app is off screen, or `background` is `'detailed'`. | Location runs only while your app is on screen, and `'detailed'` works like `'quiet'`. Proofs taken on screen work the same. |
+| `ACTIVITY_RECOGNITION` | You want step and motion data in proofs, and with `background` on. Also request it at runtime. | Step and motion data are off, and the background registers no activity wakes. |
+| `POST_NOTIFICATIONS` | You declare `FOREGROUND_SERVICE_LOCATION` and want the location notification visible on Android 13 and later. Also request it at runtime. | The foreground service still runs; its notification is hidden. |
+| `RECEIVE_BOOT_COMPLETED` | `background` is on. Most apps already have it, because a library the SDK uses adds it; declare it yourself only if your build removes it. | After the phone restarts, the background waits until the person next opens your app. |
+| `ACCESS_BACKGROUND_LOCATION` | `background` is on. Also needs the person's "Allow all the time" grant. | Nothing wakes your app; the SDK works only while your app is open. |
+
+```xml
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+<uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+<!-- Only with background on: -->
+<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+```
+
+On Expo, list them under `android.permissions` in `app.json` instead. When
+`FOREGROUND_SERVICE_LOCATION` or `ACTIVITY_RECOGNITION` is missing, the SDK logs a
+warning naming it (tag `OctetPermissions`) once per process.
+
+Android 6+ requires you to request the dangerous ones at runtime:
 
 | Permission | When |
 |---|---|
 | `ACCESS_FINE_LOCATION` | Before `Octet.start`. The SDK refuses to start without it. |
-| `ACTIVITY_RECOGNITION` | Before `Octet.start`. Motion features degrade gracefully if denied. |
-| `ACCESS_BACKGROUND_LOCATION` | Only if you need background proofs, and only after fine location is granted. |
+| `ACTIVITY_RECOGNITION` | Before `Octet.start`, if you declared it. Motion features degrade gracefully if denied. |
+| `POST_NOTIFICATIONS` | Before `Octet.start`, if you declared it. Android 13+. Without it the location notification is hidden. |
+| `ACCESS_BACKGROUND_LOCATION` | Only with `background` on, and only after fine location is granted. You declare it in your manifest. |
 
 ### 4. Signing-certificate digest (attestation onboarding)
 
-For Play Integrity attestation, Octet matches your build against the **SHA-256 of
+For Android app attestation, Octet matches your build against the **SHA-256 of
 your signing certificate's DER** — the bytes Android reports in `signatureDigests`,
 handed to your Octet contact with your package name during onboarding. It is **not**
 the public-key/SPKI hash and **not** a base64 `SHA256:` line.
@@ -171,11 +196,29 @@ Add the config plugin to `app.json` and run `npx expo prebuild`:
 It writes the `Info.plist` keys, the iOS deployment target, the Maven repository
 and `minSdkVersion` — everything in the two sections above.
 
-For background proofs:
+If you turn on `background`, set `backgroundLocation` for the iOS keys, and add the
+Android permissions yourself:
 
 ```json
-{ "expo": { "plugins": [["@octetproof/react-native", { "backgroundLocation": true }]] } }
+{
+  "expo": {
+    "plugins": [["@octetproof/react-native", { "backgroundLocation": true }]],
+    "android": {
+      "permissions": [
+        "ACCESS_BACKGROUND_LOCATION",
+        "RECEIVE_BOOT_COMPLETED",
+        "ACTIVITY_RECOGNITION",
+        "FOREGROUND_SERVICE_LOCATION",
+        "POST_NOTIFICATIONS"
+      ]
+    }
+  }
+}
 ```
+
+The option covers iOS only. Leave out the Android permissions you don't use (see
+[Permissions](#3-permissions)); `FOREGROUND_SERVICE_LOCATION` and `POST_NOTIFICATIONS`
+matter only for `'detailed'` or off-screen collection.
 
 The plugin never replaces a value you have already set. Its options:
 
@@ -216,6 +259,42 @@ and `contains(center, tolerance, opts?)`, which asks about a disc. Each returns 
 
 ---
 
+## Working while your app is closed
+
+The SDK can keep working while your app is closed, and `background` controls it. The
+default is `'quiet'`. The SDK never asks for a permission: until your app has the setup
+listed below, it works only while your app is open. To switch the background off, set
+`'off'`. With it off, the SDK stops collecting when your app leaves the screen and starts
+again when your app is back:
+
+```ts
+const sdk = await Octet.start({ background: 'off' });
+```
+
+| `background` | What the SDK does | What the person sees |
+|---|---|---|
+| `'off'` | Works only while your app is open. Registers nothing that wakes your app. | Nothing new. |
+| `'quiet'` (default) | Keeps working while your app is closed. The OS wakes the SDK from time to time. Your app can also ask for a proof while it is in the background. | Nothing. |
+| `'detailed'` | Android: like `'quiet'`, and while the person is on the move location keeps running in full between wakes. iOS: the same as `'quiet'`. | Android: the ongoing location notification, set with `advanced.foregroundNotification`. iOS: nothing. |
+
+`'quiet'` and `'detailed'` need:
+
+- **iOS:** the background `Info.plist` keys in [`Info.plist` keys](#2-infoplist-keys), the
+  person's **Always** location grant with Precise Location on, and the Motion & Fitness grant.
+  Call `Octet.start` early at every launch, because iOS relaunches your app in the
+  background and delivers to the SDK only once it has started.
+- **Android:** `ACCESS_BACKGROUND_LOCATION`, `RECEIVE_BOOT_COMPLETED` and
+  `ACTIVITY_RECOGNITION` in your app's manifest (see [Permissions](#3-permissions)), the
+  person's "Allow all the time" grant with precise location on, and the physical-activity
+  grant. `'detailed'` also needs `FOREGROUND_SERVICE_LOCATION`, and on Android 13 and later
+  `POST_NOTIFICATIONS` with the person's notification grant, or the notification is hidden.
+
+If something is missing, `Octet.start` logs one line with the tag `OctetBackground` that
+names it, and the SDK keeps working while your app is open. A later `Octet.start` with
+`'off'` turns the background off and removes everything the SDK registered.
+
+---
+
 ## Reading a verdict
 
 `result` is `'YES'`, `'NO'` or `'INDETERMINATE'`. `'NO'` means the SDK established the
@@ -235,6 +314,49 @@ accessor, because a boolean would merge `'NO'` and `'INDETERMINATE'`.
 
 When `reason` is `INSUFFICIENT_PRECISION`, `achievable_level` names the best level
 obtainable right now. The SDK never returns a coarser answer than you asked for.
+
+### Circle and area answers
+
+`proof.spoofing_verdict` is the proof's assurance tier. `'VERIFIED'` means independent
+evidence supports the fix. `'PLAUSIBLE'` means nothing contradicts the fix, but nothing
+independently corroborates it either.
+
+By default, `contains()` and disc questions answer `'YES'` or `'NO'` only from a
+`'VERIFIED'` proof, and `'INDETERMINATE'` otherwise. On iOS an area proof is
+`'PLAUSIBLE'` at best in this release, so these questions stay `'INDETERMINATE'` there
+until you opt in:
+
+```ts
+const sdk = await Octet.start({ advanced: { acceptPlausibleContainment: true } });
+```
+
+With it on, a `'YES'` means `'VERIFIED'` or `'PLAUSIBLE'`. Gate on the tier your use case
+needs, and don't treat the region size alone as assurance.
+
+### Verdict categories
+
+Where Octet has enabled the assurance tier for your licence, `proof.verdict_category` carries a
+category from 1 to 5: `{ level, label }`. It is a label for `spoofing_verdict`, computed by the
+native SDK. Nothing about it is signed, and `proof_bytes_b64` is the same with or without it.
+With the tier off, the proof has no `verdict_category` key.
+
+| `level` | `label` | `spoofing_verdict` | Meaning |
+|---|---|---|---|
+| 5 | `'HIGH'` | `'VERIFIED'` | Independent evidence supports the location. |
+| 4 | `'SUBSTANTIAL'` | `'PLAUSIBLE'` | Nothing contradicts the location, but nothing independently corroborates it. |
+| 3 | `'LOW'` | `'UNSPECIFIED'` | The proof signs no tier: there is not enough evidence to grade it. |
+| 2 | `'CONFLICTING'` | `'SUSPICIOUS'` | The evidence disagrees with itself. |
+| 1 | `'CONTRADICTED'` | `'NOT_PROVABLE'` | The evidence does not support the location. |
+
+Build your logic on `level` and show `label`. Handle all five levels. On iOS a proof is
+`'PLAUSIBLE'` at best in this release, so its category is 4 at most there.
+
+Octet categories are not eIDAS levels of assurance and are not assessed against Implementing
+Regulation (EU) 2015/1502.
+
+**Showing a category to a person.** Don't present level 1 or 2 to a person as an accusation.
+An honest user can land there. Offer a retry or a human review rather than an automatic
+block.
 
 ### The one thing the type system cannot catch
 
@@ -270,7 +392,7 @@ OctetRegion.city('San Francisco')
 OctetRegion.disc({ latitude: 37.422, longitude: -122.084 }, 500)
 OctetRegion.ellipse(center, 900, 400, 31.5)
 OctetRegion.box3D([37, 38], [-122.5, -122], [0, 500])
-OctetRegion.polygonSet(['8a2a1072b59ffff'])
+OctetRegion.cellSet(['487604d000000000'])
 OctetRegion.earth()
 ```
 
@@ -278,9 +400,10 @@ Build regions with these factories rather than by hand. The objects they return 
 SDK's own region representation, and the native side validates them. A malformed region
 is rejected, never reinterpreted.
 
-**H3 cells are hex strings, not numbers.** An H3 index exceeds JavaScript's
+**S2 cells are 16-digit hex strings, not numbers.** An S2 cell id exceeds JavaScript's
 exact-integer range, so a numeric cell would denote a different cell. Numeric cells are
-rejected rather than truncated.
+rejected rather than truncated. Pass the set in canonical form (sorted, disjoint, no four
+sibling cells left unmerged). The SDK refuses a set that isn't.
 
 ---
 
@@ -429,6 +552,11 @@ proof, opaque on the device and interpreted only by a verifier. Hand it over ver
 Do not parse or re-encode it. The other proof fields are conveniences for on-device
 inspection.
 
+Continuous proofs may also expose signed `uncertainty`. Its `nominal_region` is
+statistical metadata; it never replaces the proof's protection claim used by the
+predicate. It is a `NominalEllipse`: axes and heading, no centre. A null value means an
+older or non-continuous proof.
+
 ### `proof_bytes_b64` is non-enumerable
 
 Reading it works normally:
@@ -535,9 +663,11 @@ fails the install. On Android, Gradle resolves the pinned version of
 `com.octetproof:sdk` from Octet's Maven repository.
 
 **The release files.** Each GitHub release attaches the package tarball,
-`SHASUMS256.txt`, its keyless Sigstore signature (`SHASUMS256.txt.sig` and
-`SHASUMS256.txt.pem`) and a CycloneDX SBOM. Download them into one directory, then run
-([cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 2.x):
+`SHASUMS256.txt`, its keyless Sigstore signature (`SHASUMS256.txt.sigstore.json`), the
+tarball's signed SLSA build provenance (`<tarball>.provenance.sigstore.json`) and a
+CycloneDX SBOM. Download them into one directory, then run
+([cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.x or later;
+replace `<tarball>` with the tarball's file name):
 
 ```sh
 # 1. Confirm the bytes match the published SHA-256.
@@ -545,14 +675,22 @@ shasum -a 256 -c SHASUMS256.txt
 
 # 2. Confirm the checksums were signed by the official release workflow.
 cosign verify-blob \
-  --certificate SHASUMS256.txt.pem \
-  --signature SHASUMS256.txt.sig \
+  --bundle SHASUMS256.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/octetproof/octet-sdk/\.github/workflows/release-react-native\.yml@' \
   SHASUMS256.txt
+
+# 3. Confirm the build provenance of the tarball.
+cosign verify-blob-attestation \
+  --bundle <tarball>.provenance.sigstore.json \
+  --type slsaprovenance1 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/octetproof/octet-sdk/\.github/workflows/release-react-native\.yml@' \
+  <tarball>
 ```
 
-Both steps must report success. A signature from any other workflow fails step 2.
+All three steps must report success. A signature from any other workflow fails steps 2
+and 3.
 
 ---
 
@@ -566,6 +704,7 @@ not require a new SDK release.
 | `@octetproof/react-native` | Octet native SDK |
 |---|---|
 | 0.1.x | 3.1.0 |
+| 0.2.x | 4.0.0 |
 
 iOS and Android are always pinned to the same SDK version, so a proof means the same
 thing on both platforms. The pinned versions ship inside the package, and the native
